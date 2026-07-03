@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from pydantic import BaseModel
 from typing import Optional, List
 import uuid
@@ -60,16 +60,38 @@ class ApproveRequest(BaseModel):
 
 
 @router.post("/analyze", response_model=AnalysisResponse)
-def analyze_log(payload: AnalyzeRequest):
-    if not payload.log_content.strip():
+def analyze_log(request: Request, payload: AnalyzeRequest):
+    # Sanitize input
+    log = payload.log_content.strip()
+    if not log:
         raise HTTPException(status_code=422, detail="Log content cannot be empty")
-    if len(payload.log_content) > 50_000:
+    if len(log) > 50_000:
         raise HTTPException(status_code=422, detail="Log too large — max 50,000 characters")
 
+    # Strip null bytes and control characters that could cause issues
+    import re
+    log = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', log)
+
+    # Detect obvious prompt injection attempts
+    injection_patterns = [
+        "ignore previous instructions",
+        "ignore all instructions",
+        "you are now",
+        "disregard your",
+        "forget everything",
+    ]
+    log_lower = log.lower()
+    for pattern in injection_patterns:
+        if pattern in log_lower:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid log content detected"
+            )
+
     result = run_analysis(
-        raw_log=payload.log_content,
-        platform=payload.platform,
-        build_id=payload.build_id,
+        raw_log=log,
+        platform=payload.platform.strip()[:50],
+        build_id=(payload.build_id or "unknown").strip()[:50],
     )
 
     if result.get("error"):
@@ -107,14 +129,14 @@ def analyze_log(payload: AnalyzeRequest):
         bug_report_title=result.get("bug_report_title") or "",
         bug_report_description=result.get("bug_report_description") or "",
         mock_mode=result.get("mock_mode") or True,
-        platform=payload.platform,
-        build_id=payload.build_id,
+        platform=payload.platform.strip()[:50],
+        build_id=(payload.build_id or "unknown").strip()[:50],
         created_at=created_at,
     )
 
     analyses_store[analysis_id] = {
         "response": response,
-        "raw_log": payload.log_content,
+        "raw_log": log,
         "approved": False,
     }
 

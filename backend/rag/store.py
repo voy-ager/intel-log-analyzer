@@ -1,7 +1,8 @@
 import chromadb
+import re
+import os
 from chromadb.config import Settings as ChromaSettings
 from typing import List, Optional
-import os
 from api.config import get_settings
 from rag.embedder import embed_text
 
@@ -45,11 +46,12 @@ def add_failure(
     severity: str,
     build_id: str = "",
 ):
+    safe_log_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(log_id))[:100]
     collection = get_collection()
     embedding = embed_text(log_content)
 
     collection.upsert(
-        ids=[log_id],
+        ids=[safe_log_id],
         embeddings=[embedding],
         documents=[log_content],
         metadatas=[{
